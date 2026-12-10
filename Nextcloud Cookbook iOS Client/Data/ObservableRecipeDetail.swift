@@ -239,31 +239,53 @@ class ObservableRecipeDetail: ObservableObject {
         if value <= 0.0001 {
             return "0"
         }
-        let integerPart = value >= 1 ? Int(value) : 0
+        var integerPart = Int(value)
         let decimalPart = value - Double(integerPart)
-        
-        if integerPart >= 1 && decimalPart < 0.0001 {
-            return String(format: "%.0f", value)
+
+        if decimalPart < 0.0001 {
+            return String(integerPart)
         }
-        
-        // Define known fractions and their decimal equivalents
-        let knownFractions: [(fraction: String, value: Double)] = [
-            ("1/8", 0.125), ("1/6", 0.167), ("1/4", 0.25), ("1/3", 0.33), ("1/2", 0.5), ("2/3", 0.66), ("3/4", 0.75)
-        ]
-        
-        // Find the known fraction closest to the given value
-        let closest = knownFractions.min(by: { abs($0.value - decimalPart) < abs($1.value - decimalPart) })!
-                
-        // Check if the value is close enough to a known fraction to be considered a match
-        let threshold = 0.05
-        if abs(closest.value - decimalPart) <= threshold && integerPart == 0 {
-            return closest.fraction
-        } else if abs(closest.value - decimalPart) <= threshold && integerPart > 0 {
-            return "\(String(integerPart)) \(closest.fraction)"
+
+        // An exact sixth or sixteenth stays as it is. Anything else goes to the
+        // nearest half, third, quarter or eighth, the fractions found on measuring
+        // cups and spoons. On a tie the smaller denominator wins.
+        var numerator = 0
+        var denominator = 1
+        if let exact = [6, 16].first(where: { candidate in
+            let scaled = decimalPart * Double(candidate)
+            return abs(scaled - scaled.rounded()) < 1e-6
+        }) {
+            denominator = exact
+            numerator = Int((decimalPart * Double(exact)).rounded())
         } else {
-            // If no close match is found, return the original value as a string
-            return numberFormatter.string(from: NSNumber(value: value)) ?? "0"//String(format: "%.2f", value)
+            var smallestError = Double.infinity
+            for candidate in [2, 3, 4, 8] {
+                let candidateNumerator = Int((decimalPart * Double(candidate)).rounded())
+                let error = abs(decimalPart - Double(candidateNumerator) / Double(candidate))
+                if error < smallestError - 1e-9 {
+                    smallestError = error
+                    numerator = candidateNumerator
+                    denominator = candidate
+                }
+            }
         }
+
+        if numerator == denominator {
+            integerPart += 1
+            numerator = 0
+        }
+        if numerator == 0 {
+            // Too small for a kitchen fraction, so show the number as it is.
+            return integerPart > 0 ? String(integerPart) : (numberFormatter.string(from: NSNumber(value: value)) ?? "0")
+        }
+
+        let divisor = greatestCommonDivisor(numerator, denominator)
+        let fraction = "\(numerator / divisor)/\(denominator / divisor)"
+        return integerPart > 0 ? "\(integerPart) \(fraction)" : fraction
+    }
+
+    private static func greatestCommonDivisor(_ a: Int, _ b: Int) -> Int {
+        b == 0 ? a : greatestCommonDivisor(b, a % b)
     }
     
     func ingredientUnitsToMetric() {
